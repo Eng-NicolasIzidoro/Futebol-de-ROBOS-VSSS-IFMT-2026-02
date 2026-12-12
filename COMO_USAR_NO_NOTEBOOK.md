@@ -26,3 +26,11 @@ Entrando na mesma conta do OneDrive no notebook, a pasta aparece igual, com tudo
 - `firmware\`: código dos robôs e do transmissor (só precisa regravar se mudar algo).
 
 Não deixe o programa aberto nos dois computadores ao mesmo tempo: os dois gravariam os mesmos arquivos.
+
+## Cópia no GitHub (privada)
+https://github.com/Eng-NicolasIzidoro/projeto-vsss-esp32
+
+- Para salvar uma versão nova: dois cliques em **SALVAR_NO_GITHUB.bat** (precisa do Git instalado e do
+  login do GitHub feito uma vez: `gh auth login --web`).
+- Para baixar num computador sem OneDrive: `git clone https://github.com/Eng-NicolasIzidoro/projeto-vsss-esp32`
+  ou, no site, botão verde **Code > Download ZIP**.
