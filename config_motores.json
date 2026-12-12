@@ -1,0 +1,14 @@
+{
+  "rpm_max": 1000,
+  "pwm_min": 220,
+  "trim_esq": 100.0,
+  "trim_dir": 100.0,
+  "inv_esq": false,
+  "inv_dir": false,
+  "rpm_frente": 450,
+  "rpm_giro": 350,
+  "rampa_rpm_s": 2500,
+  "usar_gyro_pid": false,
+  "w_giro_rads": 4.0,
+  "modo_ad": "So 1 roda (A=Esq, D=Dir)"
+}

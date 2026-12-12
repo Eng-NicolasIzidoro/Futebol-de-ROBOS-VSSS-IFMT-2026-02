@@ -1,0 +1,16 @@
+{
+ "1": {
+  "testado": true,
+  "p_giro": 520,
+  "p_frente": 400,
+  "sinal_giro": 1,
+  "sinal_frente": 1,
+  "inv_b": 1,
+  "taxa": 853.3333333333331,
+  "ganho_curva": 0.765,
+  "tempo_re": 0.8,
+  "taxa+": 1198.2,
+  "taxa-": 526.4,
+  "tempos": []
+ }
+}
