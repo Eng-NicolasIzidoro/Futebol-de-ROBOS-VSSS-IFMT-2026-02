@@ -30,7 +30,11 @@ bot_control_lin = pid()
 bot_control_ang = pid()
 
 # Piloto automatico por camera (aba Piloto): toques curtos, sem giroscopio
-piloto_radio = PilotoRadio(gui.serial.tx.println)
+# piloto 1 comanda o robo escolhido na aba Piloto; com "1 e 2", o piloto 2 comanda o robo 2 ao mesmo tempo
+piloto_radio = PilotoRadio(lambda m: gui.serial.tx.println(m, robo=getattr(piloto_radio.piloto, 'robo_id', None)
+                                                           or robo_escolhido()))
+piloto_radio2 = PilotoRadio(lambda m: gui.serial.tx.println(m, robo=2))
+dupla = {'modo': None, 'goleiro_desde': 0.0}
 refino = Refinador()
 ultimo_passo = [time.perf_counter()]
 parado_enviado = [0, 0.0]          # quantos stops ja mandou parado, e quando
@@ -83,9 +87,65 @@ def get_ball():
 
 def robo_escolhido():
     try:
-        return int(gui.piloto_robo.get())
+        v = gui.piloto_robo.get()
+        return 1 if v.startswith('1 e') else int(v)
     except (ValueError, AttributeError):
         return 1
+
+
+def dois_robos():
+    return gui.piloto_robo.get().startswith('1 e')
+
+
+def pose_robo(ID):
+    """(x, y, angulo) em m do nosso robo ID (deteccao NOSSOS), ou None."""
+    r = vs.get('team_yellow', {}).get(ID)
+    if not r or not r.get('orientation_ok', True):
+        return None
+    return (r['pos'].real / 1000, r['pos'].imag / 1000, r['orientation'])
+
+
+LADO_OPOSTO = {'esquerda': 'direita', 'direita': 'esquerda', 'cima': 'baixo', 'baixo': 'cima'}
+
+
+def ponto_goleiro(bola, campo, linha):
+    """Onde o goleiro fica: na frente do NOSSO gol (o oposto do gol que atacamos), na altura da bola."""
+    nosso = LADO_OPOSTO.get(gui.piloto_gol.get(), 'esquerda')
+    a, b, _ = trave(nosso, campo, linha)
+    frente = 0.10                                   # m para dentro do campo, a partir da linha do gol
+    if nosso in ('esquerda', 'direita'):
+        x = a[0] + (frente if nosso == 'esquerda' else -frente)
+        y = a[1] + 0.5 * (b[1] - a[1]) if bola is None else min(max(bola[1], a[1] + 0.04), b[1] - 0.04)
+        return (x, y)
+    y = a[1] + (frente if nosso == 'cima' else -frente)
+    x = a[0] + 0.5 * (b[0] - a[0]) if bola is None else min(max(bola[0], a[0] + 0.04), b[0] - 0.04)
+    return (x, y)
+
+
+def passo_robo2(agora, bola_m, campo, linha_gol):
+    """Robo 2 quando a aba Piloto esta em '1 e 2'. Goleiro: vai ate o ponto de defesa e espera la."""
+    modo = dupla['modo']
+    robo2 = pose_robo(2)
+    if modo is None:
+        piloto_radio2.passo(agora, robo2, bola_m)
+        return
+    if gui.piloto_funcao2.get().startswith('goleiro'):
+        alvo = ponto_goleiro(bola_m, campo, linha_gol)
+        if not piloto_radio2.ativo and robo2 is not None and agora - dupla['goleiro_desde'] > 0.4:
+            if (robo2[0] - alvo[0]) ** 2 + (robo2[1] - alvo[1]) ** 2 > 0.07 ** 2:
+                dupla['goleiro_desde'] = agora
+                piloto_radio2.inicia('ir', agora, robo2, alvo, vel=numero(gui.piloto_forca, 520, 400, 750),
+                                     gol=gui.piloto_gol.get(), campo=campo, linha=linha_gol, robo_id=2)
+        piloto_radio2.passo(agora, robo2, alvo)
+        if piloto_radio2.piloto.status.startswith('CHEGOU'):
+            piloto_radio2.piloto.status = 'goleiro: no lugar, esperando'
+    else:                                           # mesmo modo do robo 1 (se parar sozinho, recomeca)
+        if not piloto_radio2.ativo and robo2 is not None and agora - dupla['goleiro_desde'] > 1.0:
+            dupla['goleiro_desde'] = agora
+            if modo == 'seguir' or not piloto_radio2.piloto.status.startswith(('CHEGOU', 'GOL')):
+                piloto_radio2.inicia(modo, agora, robo2, bola_m, vel=numero(gui.piloto_forca, 520, 400, 750),
+                                     gol=gui.piloto_gol.get(), campo=campo, linha=linha_gol, robo_id=2)
+        piloto_radio2.passo(agora, robo2, bola_m)
 
 
 BOLA_HSV = ((18, 80, 120), (40, 255, 255))     # bola amarela (medida 2026-12-11: H 24-28, S 117-133)
@@ -206,6 +266,19 @@ def clique_camera(evento):
     ponto = complex(x * w / mon.w, y * h / mon.h)
     contraste = gui.contraste.get()
 
+    if marcando == 'gol':
+        # pixel -> metros; escolhe o lado mais perto do clique e o ponto ao longo da linha do gol
+        k = 10 * PX2CM / 1000
+        px, py, cw, ch = ponto.real * k, ponto.imag * k, w * k, h * k
+        dist = {'esquerda': px, 'direita': cw - px, 'cima': py, 'baixo': ch - py}
+        lado = min(dist, key=dist.get)
+        gui.piloto_gol.set(lado)
+        gui.piloto_gol_clicado[0] = (py - ch / 2) if lado in ('esquerda', 'direita') else (px - cw / 2)
+        gui.piloto_gol_ponto.set('ponto clicado')
+        marcando = None
+        avisar(f'Gol marcado: lado {lado}, {gui.piloto_gol_clicado[0] * 100:+.0f} cm do meio')
+        return
+
     if marcando == 'bola':
         if detector.marcar_bola(frame_limpo, ponto, contraste):
             marcando = None
@@ -249,6 +322,28 @@ def iniciar_pegar_cor():
 
 
 gui.btn_pegar_cor.configure(command=iniciar_pegar_cor)
+
+
+def iniciar_marcar_gol():
+    global marcando
+    marcando = 'gol'
+    avisar('Clique na imagem onde quer fazer o GOL (perto da parede do gol)')
+
+
+gui.btn_marcar_gol.configure(command=iniciar_marcar_gol)
+
+
+def mira_do_gol():
+    """Deslocamento (m) do ponto de mira a partir do meio do gol, pela escolha da aba Piloto."""
+    escolha = gui.piloto_gol_ponto.get()
+    canto = max(modulo_piloto.MEIA_TRAVE - 0.05, 0.0)
+    if escolha.startswith('canto de cima'):
+        return -canto
+    if escolha.startswith('canto de baixo'):
+        return canto
+    if escolha == 'ponto clicado':
+        return gui.piloto_gol_clicado[0]
+    return 0.0
 gui.monitor_camera.tela_lable.bind('<Button-1>', clique_camera)
 
 
@@ -361,12 +456,17 @@ def loop():
         agora = time.perf_counter()
         campo = (campo_mm_x / 1000, campo_mm_y / 1000)
         linha_gol = numero(gui.piloto_linha, 7, 2, 60) / 100
-        modulo_piloto.MEIA_TRAVE = numero(gui.piloto_trave, 12, 5, 60) / 100
+        modulo_piloto.MEIA_TRAVE = numero(gui.piloto_trave, 20, 5, 60) / 100
+        modulo_piloto.MIRA_DESLOC = mira_do_gol()
         robo_m = (p.real / 1000, p.imag / 1000, theta) if bot_ok else None
         bola_m = (ball.real / 1000, ball.imag / 1000) if ball_ok else None
+        ultimo_estado.update(robo=robo_m, bola=bola_m, campo=campo)
         pedido = gui.piloto_pedido.pop('modo', None)
         if pedido == 'parar':
             piloto_radio.para('parado por você')
+            if piloto_radio2.ativo or dupla['modo']:
+                piloto_radio2.para('parado por você')
+            dupla['modo'] = None
         elif pedido:
             if gui.serial.tx.host is None:
                 piloto_radio.piloto.status = 'conecte o transmissor (rodapé) e escolha a porta'
@@ -375,11 +475,23 @@ def loop():
                 piloto_radio.inicia(pedido, agora, robo_m, bola_m, vel=numero(gui.piloto_forca, 520, 400, 750),
                                     gol=gui.piloto_gol.get(), campo=campo, linha=linha_gol,
                                     robo_id=robo_escolhido())
+                dupla['modo'] = None
+                if dois_robos() and pedido in ('ir', 'empurrar', 'gol', 'seguir'):
+                    dupla['modo'] = pedido
+                    if not gui.piloto_funcao2.get().startswith('goleiro'):
+                        piloto_radio2.inicia(pedido, agora, pose_robo(2), bola_m,
+                                             vel=numero(gui.piloto_forca, 520, 400, 750), gol=gui.piloto_gol.get(),
+                                             campo=campo, linha=linha_gol, robo_id=2)
+        piloto_radio.piloto.v_alvo = numero(gui.piloto_vel, 25, 5, 100) / 100   # m/s, vale na hora
         _tp = time.perf_counter()
         piloto_radio.passo(agora, robo_m, bola_m)
+        if dupla['modo'] or piloto_radio2.ativo or piloto_radio2.andando or piloto_radio2.parar_ate:
+            piloto_radio2.piloto.v_alvo = piloto_radio.piloto.v_alvo
+            passo_robo2(agora, bola_m, campo, linha_gol)
         _tempos['piloto'] += time.perf_counter() - _tp
         ultimo_passo[0] = agora
-        gui.piloto_status.set(piloto_radio.status)
+        gui.piloto_status.set(piloto_radio.status if not dupla['modo'] else
+                              f"R1: {piloto_radio.status}\nR2: {piloto_radio2.status}")
         centro = int(campo_mm_x / 2) + 1j * int(campo_mm_y / 2)
 
         erro_l = abs(centro - p)
@@ -581,7 +693,7 @@ def loop():
         x_max = campo_mm_x * 0.5 * (1 + abertura)
         bot_in_range = x_min < x < x_max
 
-        if piloto_radio.ativo:
+        if piloto_radio.ativo or piloto_radio2.ativo or dupla['modo']:
             color = (60, 255, 255)      # o piloto manda os proprios comandos
             parado_enviado[0] = 0
         elif MODE != 'STOP' and bot_in_range:
@@ -602,15 +714,24 @@ def loop():
             cv2.circle(monitors['vision'], (int(centro.real / (10 * PX2CM)), int(centro.imag / (10 * PX2CM))), int(5 / PX2CM), (110, 255, 255), 2)
 
         if gui.piloto_mostra_gol.get():
-            a, b, _ = trave(gui.piloto_gol.get(), campo, linha_gol)
+            a, b, mira = trave(gui.piloto_gol.get(), campo, linha_gol)
             k = 1000 / (10 * PX2CM)
             cv2.line(monitors['vision'], (int(a[0] * k), int(a[1] * k)), (int(b[0] * k), int(b[1] * k)), (30, 255, 255), 3)
+            # ponto escolhido do gol: onde a mira cruza a linha do gol
+            if gui.piloto_gol.get() in ('esquerda', 'direita'):
+                pm = (a[0], mira[1])
+            else:
+                pm = (mira[0], a[1])
+            cv2.circle(monitors['vision'], (int(pm[0] * k), int(pm[1] * k)), 7, (0, 255, 255), -1)
 
         gui.monitor_camera.update_BGR(img)
         gui.monitor_mask.update_hsv(monitors['vision'])
 
     if piloto_radio.ativo and time.perf_counter() - ultimo_passo[0] > 1.5:
         piloto_radio.para('parado: a câmera parou de enviar imagens')
+        if piloto_radio2.ativo or dupla['modo']:
+            piloto_radio2.para('parado: a câmera parou de enviar imagens')
+            dupla['modo'] = None
     _tempos['chamadas'] = _tempos.get('chamadas', 0) + 1
     if '_tm' in locals():
         _tm.append(time.perf_counter())
@@ -629,6 +750,70 @@ def loop():
     gui.win.after(15, loop)         # deixa a janela respirar entre um quadro e outro
 
 
+ultimo_estado = {}
+REMOTO_CMD = os.path.join(path, 'piloto_comando.txt')      # escrever aqui: velocidade | ir | seguir | parar | vel 15
+REMOTO_ST = os.path.join(path, 'piloto_estado.txt')        # o programa escreve aqui o status, robo e bola
+
+
+def remoto_loop():
+    """Controle por arquivo (para testes automaticos sem clicar na janela)."""
+    gui.win.after(200, remoto_loop)
+    try:
+        if os.path.exists(REMOTO_CMD):
+            cmd = open(REMOTO_CMD, encoding='utf-8-sig').read().strip().lstrip('﻿')
+            os.remove(REMOTO_CMD)
+            if cmd.startswith('vel '):
+                gui.piloto_vel.set(cmd.split()[1])
+            elif cmd.startswith('raw '):
+                gui.serial.tx.println(cmd[4:])          # ex.: raw move 450 150 (o robo para sozinho em ~0,4 s)
+            elif cmd.startswith('slider '):                    # slider r2 força esq=47 (qualquer controle de painel)
+                nome, v = cmd[7:].rsplit('=', 1)
+                for pn in ('painel', 'painel_rodas', 'painel_pid'):
+                    pa = getattr(gui, pn, None)
+                    if pa is not None and nome.strip() in getattr(pa, 'sliders', {}):
+                        pa.sliders[nome.strip()].set(float(v))
+                for pa in list(getattr(gui, 'paineis_rodas', {}).values()) + list(getattr(gui, 'paineis_etq', {}).values()):
+                    if nome.strip() in pa.sliders:
+                        pa.sliders[nome.strip()].set(float(v))
+            elif cmd.startswith('robo '):                      # robo 1 | robo 2: qual robo o piloto comanda
+                gui.piloto_robo.set(cmd[5:].strip())
+            elif cmd == 'foto':                                # quadro inteiro da camera (sem recorte)
+                cru = gui.camera.read() if hasattr(gui.camera, 'cap') else None
+                if cru is not None:
+                    cv2.imencode('.png', cru)[1].tofile(os.path.join(path, 'resultados', 'camera_inteira.png'))
+                if frame_limpo is not None:
+                    cv2.imencode('.png', frame_limpo)[1].tofile(os.path.join(path, 'resultados', 'camera_recorte.png'))
+            elif cmd.startswith('corte '):                     # corte Y0 Yfim X0 Xfim H
+                for nome, v in zip(('Y0', 'Y fim', 'X0', 'X fim', 'H'), cmd.split()[1:]):
+                    gui.painel.sliders[nome].set(float(v))
+            elif cmd.startswith('forca '):
+                gui.piloto_forca.set(cmd.split()[1])
+            elif cmd in ('testar', 'ir', 'empurrar', 'gol', 'seguir', 'velocidade', 'parar'):
+                gui.piloto_pedido['modo'] = cmd
+            elif cmd:
+                print('[remoto] comando desconhecido:', repr(cmd), flush=True)
+        r, b = ultimo_estado.get('robo'), ultimo_estado.get('bola')
+        with open(REMOTO_ST, 'w', encoding='utf-8') as f:
+            f.write(f"{time.time():.2f}\n{piloto_radio.status}\n"
+                    f"robo={'%.3f %.3f %.0f' % (r[0], r[1], np.degrees(r[2])) if r else None}\n"
+                    f"bola={'%.3f %.3f' % b if b else None}\ncampo={ultimo_estado.get('campo')}\n"
+                    f"ativo={piloto_radio.ativo} porta={gui.serial.tx.host.port if gui.serial.tx.host else None}\n"
+                    f"r2={piloto_radio2.status} | ativo2={piloto_radio2.ativo} | pose2={pose_robo(2)}\n")
+    except Exception as erro:          # nunca derruba o programa
+        print('[remoto]', erro, flush=True)
+
+
+def inicio_automatico():
+    """VSSS_CAMERA=1 e VSSS_PORTA=COM12 no ambiente: ja abre a camera e o transmissor certos."""
+    cam, porta = os.environ.get('VSSS_CAMERA'), os.environ.get('VSSS_PORTA')
+    if cam:
+        gui.camera.adds_ip.set(cam)
+        gui.camera.start(int(cam) if cam.isdigit() else cam)
+    if porta:
+        gui.serial.porta.set(porta)
+        gui.serial.connect(porta)
+
+
 def gui_loop():
     gui.win.after(300, gui_loop)
     global VS_COLORS, VS_IN, VS_OUT
@@ -636,8 +821,10 @@ def gui_loop():
 
 
 if __name__ == '__main__':
+    inicio_automatico()
     gui_loop()
     loop()
+    remoto_loop()
     gui.win.mainloop()
     gui.camera.close()
 

@@ -2,3 +2,11 @@ __pycache__/
 *.pyc
 *.log
 rodar.flag
+
+# gerados pelo programa / testes
+*.bak
+piloto_estado.txt
+piloto_comando.txt
+piloto_console.log
+resultados/logs_piloto/
+resultados/camera_*.png

@@ -381,6 +381,7 @@ class serial_consol:
             try:
                 message = host.read(host.in_waiting).decode('utf-8', errors='replace').strip()
                 if message:
+                    print('[RX]', message.replace('\r', ''), flush=True)     # fica no registro do console
                     # varias linhas num rotulo so o deixam altissimo e empurram a imagem: mostra a ultima
                     self.status.set(message.splitlines()[-1].strip()[-80:])
             except (OSError, self.tx.serial.SerialException) as error:

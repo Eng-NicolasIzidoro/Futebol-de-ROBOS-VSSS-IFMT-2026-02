@@ -282,42 +282,66 @@ for i, (texto, modo) in enumerate([('1. Testar movimento', 'testar'), ('2. IR AT
 ttk.Button(piloto_botoes, text='5. ATACAR: seguir a bola e fazer gol (sempre)', padding=8,
            command=lambda: piloto_pedido.__setitem__('modo', 'seguir')
            ).grid(column=0, row=2, columnspan=2, padx=2, pady=2, sticky='ew')
+ttk.Button(piloto_botoes, text='6. TESTE DE VELOCIDADE (anda reto e mede cm/s)', padding=8,
+           command=lambda: piloto_pedido.__setitem__('modo', 'velocidade')
+           ).grid(column=0, row=3, columnspan=2, padx=2, pady=2, sticky='ew')
 piloto_botoes.columnconfigure((0, 1), weight=1)
 for _tecla, _modo in (('<F1>', 'testar'), ('<F2>', 'ir'), ('<F3>', 'empurrar'), ('<F4>', 'gol'), ('<F5>', 'parar'),
-                      ('<F6>', 'seguir')):
+                      ('<F6>', 'seguir'), ('<F7>', 'velocidade')):
     win.bind(_tecla, lambda e, m=_modo: piloto_pedido.__setitem__('modo', m))
-ttk.Label(aba_piloto, text='Atalhos: F1 testar | F2 ir | F3 empurrar | F4 gol | F6 seguir | F5 ou Esc parar',
+ttk.Label(aba_piloto, text='Atalhos: F1 testar | F2 ir | F3 empurrar | F4 gol | F6 seguir | F7 velocidade | F5/Esc parar',
           foreground='#bbbbbb').pack(anchor='w', pady=(4, 0))
 ttk.Button(aba_piloto, text='PARAR', padding=8,
            command=lambda: piloto_pedido.__setitem__('modo', 'parar')).pack(fill='x', padx=2, pady=4)
 ttk.Label(aba_piloto, textvariable=piloto_status, wraplength=370, font=('Segoe UI', 11, 'bold'),
           foreground='#00FF88').pack(anchor='w', pady=4)
 
-piloto_gol = StringVar(value='cima')
+piloto_gol = StringVar(value='direita')   # arena VSSS: gols nas laterais esquerda e direita
 piloto_forca = StringVar(value='520')
-piloto_linha = StringVar(value='7')
-piloto_trave = StringVar(value='12')
+piloto_vel = StringVar(value='25')     # velocidade REAL andando (cm/s), medida pela camera; muda na hora
+piloto_linha = StringVar(value='10')   # plano VSSS: o gol e uma caixa de 10 cm de fundo atras da linha
+piloto_trave = StringVar(value='20')   # gol VSSS: 40 cm de largura
 piloto_refino = BooleanVar(value=True)
 piloto_mostra_gol = BooleanVar(value=True)
-piloto_robo = StringVar(value='1')      # robo que o piloto comanda (detecção NOSSOS): 1 = vermelho, 2 = rosa
+piloto_robo = StringVar(value='1')      # robo que o piloto comanda (detecção NOSSOS): 1 = vermelho, 2 = rosa, ou '1 e 2'
+piloto_funcao2 = StringVar(value='goleiro')   # com '1 e 2': o que o robo 2 faz enquanto o 1 joga
 opcoes = ttk.LabelFrame(aba_piloto, text=' Opções ', padding=6)
 opcoes.pack(fill='x', pady=(6, 0))
-ttk.Label(opcoes, text='Gol no lado').grid(column=0, row=0, sticky='w')
-ttk.Combobox(opcoes, textvariable=piloto_gol, values=('cima', 'baixo', 'esquerda', 'direita'),
-             width=9, state='readonly').grid(column=1, row=0, sticky='e')
 for linha, (texto, var, lo, hi, passo) in enumerate([('Força máxima (400-750)', piloto_forca, 400, 750, 20),
                                                       ('Linha do gol: cm da borda', piloto_linha, 2, 60, 1),
-                                                      ('Meia largura do gol (cm)', piloto_trave, 5, 60, 1)], start=1):
+                                                      ('Meia largura do gol (cm)', piloto_trave, 5, 60, 1),
+                                                      ('Velocidade andando (cm/s)', piloto_vel, 5, 100, 5)], start=1):
     ttk.Label(opcoes, text=texto).grid(column=0, row=linha, sticky='w')
     ttk.Spinbox(opcoes, from_=lo, to=hi, increment=passo, textvariable=var, width=6).grid(column=1, row=linha, sticky='e')
 ttk.Checkbutton(opcoes, text='Refinar a detecção do robô (papel escuro, fios amarelos)',
-                variable=piloto_refino).grid(column=0, row=4, columnspan=2, sticky='w')
+                variable=piloto_refino).grid(column=0, row=5, columnspan=2, sticky='w')
 ttk.Checkbutton(opcoes, text='Desenhar o gol na imagem',
-                variable=piloto_mostra_gol).grid(column=0, row=5, columnspan=2, sticky='w')
-ttk.Label(opcoes, text='Robô controlado (1 vermelho, 2 rosa)').grid(column=0, row=6, sticky='w')
-ttk.Combobox(opcoes, textvariable=piloto_robo, values=('1', '2'), width=9,
-             state='readonly').grid(column=1, row=6, sticky='e')
+                variable=piloto_mostra_gol).grid(column=0, row=6, columnspan=2, sticky='w')
+ttk.Label(opcoes, text='Robô controlado (1 vermelho, 2 rosa)').grid(column=0, row=7, sticky='w')
+ttk.Combobox(opcoes, textvariable=piloto_robo, values=('1', '2', '1 e 2'), width=9,
+             state='readonly').grid(column=1, row=7, sticky='e')
+ttk.Label(opcoes, text='Com "1 e 2", o robô 2 é').grid(column=0, row=8, sticky='w')
+ttk.Combobox(opcoes, textvariable=piloto_funcao2, values=('goleiro', 'mesmo modo do 1'), width=14,
+             state='readonly').grid(column=1, row=8, sticky='e')
 opcoes.columnconfigure(0, weight=1)
+
+# ONDE FAZER O GOL: lado (VSSS: gols nas laterais esquerda e direita) e o ponto dentro do gol
+GOL_PONTOS = ('meio', 'canto de cima/esq.', 'canto de baixo/dir.', 'ponto clicado')
+piloto_gol_ponto = StringVar(value='meio')
+piloto_gol_clicado = [0.0]                  # m a partir do meio do gol (main.py preenche ao clicar)
+quadro_gol = ttk.LabelFrame(aba_piloto, text=' Onde fazer o gol ', padding=6)
+quadro_gol.pack(fill='x', pady=(6, 0))
+ttk.Label(quadro_gol, text='Atacar o gol da').grid(column=0, row=0, sticky='w')
+_lados = ttk.Frame(quadro_gol)
+_lados.grid(column=1, row=0, sticky='e')
+for _l in ('esquerda', 'direita', 'cima', 'baixo'):
+    ttk.Radiobutton(_lados, text=_l, value=_l, variable=piloto_gol).pack(side='left')
+ttk.Label(quadro_gol, text='Mirar no').grid(column=0, row=1, sticky='w')
+ttk.Combobox(quadro_gol, textvariable=piloto_gol_ponto, values=GOL_PONTOS, width=18,
+             state='readonly').grid(column=1, row=1, sticky='e')
+btn_marcar_gol = ttk.Button(quadro_gol, text='Clicar na imagem onde quer o gol')     # main.py liga o comando
+btn_marcar_gol.grid(column=0, row=2, columnspan=2, sticky='ew', pady=(4, 0))
+quadro_gol.columnconfigure(0, weight=1)
 
 # Aba RODAS: calibracao das rodas de cada robo pelo transmissor (precisa do firmware com motor.salva)
 aba_rodas = nova_aba('Rodas')

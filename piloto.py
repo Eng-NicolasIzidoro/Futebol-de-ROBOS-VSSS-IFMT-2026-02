@@ -44,6 +44,34 @@ GANHO_W = 3.0           # quanto a forca muda por (graus/s de diferenca) x segun
 GIRO_W_MIN = 40         # graus/s: giro mais lento (perto do alvo)
 GIRO_W_MAX = 200        # graus/s: giro mais rapido (longe do alvo)
 GANHO_RUMO = 2.5        # PWM de correcao por grau de erro andando
+# --- modo precisao (14/12): robo mais lento para errar menos ---
+RAMPA_BOLA = 600        # (nao usado mais: trocado pelo controle de velocidade real abaixo)
+V_ALVO = 0.25           # m/s: velocidade andando (o campo "Velocidade" da aba Piloto muda isso)
+V_PERTO = 0.08          # m/s: velocidade ao encostar na bola
+RAMPA_V = 1.0           # m/s a mais por metro de distancia: vai freando ao chegar perto
+GANHO_V = 1500          # forca (PWM) a mais por segundo para cada 1 m/s abaixo do pedido
+FRACAO_TOQUE = 0.7      # fracao do giro calculado em cada toque (era 0.9: passava do ponto)
+TOQUE_MAX = 0.20        # s: toque de giro mais longo (era 0.30)
+GIRO_FUGA = 0.6         # s: travado/na parede, gira no proprio eixo por ate isso antes de dar re
+QUINA = 0.11            # m: centro do robo a menos disso de DUAS paredes = esta na quina
+TV_TEMPO = 1.0          # s andando reto em cada forca do teste de velocidade
+TV_EMBALO = 0.35        # s: ignora o comeco (arrancada) na medida
+TV_LIVRE = 0.30         # m livres na frente para fazer o teste
+TV_RUMO = 8.0           # PWM por grau de desvio para segurar o rumo andando reto
+TV_RUMO_I = 60.0        # PWM por (grau x s): parte que descobre a roda mais fraca
+PISO_FORCA = 0.7        # a forca andando pode descer ate 70% do minimo do teste (ele anda rapido demais)
+ALINHA_RETA = 10        # graus: gira PARADO ate mirar a bola com esse erro, depois vai em LINHA RETA
+REALINHA = 25           # graus: andando, se o erro passar disso para e gira parado de novo (perto: 45)
+RETA_KP = 6.0           # PWM por grau: correcao fina de rumo andando reto
+RETA_KI = 15.0          # PWM por (grau x s): tira o desvio que sobra (roda mais fraca)
+RETA_MAX = 0.45         # a correcao andando nunca passa de 30% da forca (nada de curva)
+BAL_APRENDE = 0.02     # quanto o balanco das rodas muda por (grau x s) de correcao acumulada
+BAL_MAX = 0.35         # balanco maximo (35% de diferenca entre as rodas)
+GIRO_FINO = 30          # graus: abaixo disso o toque de giro usa a forca fina (gira pouco, preciso)
+PERTO_PAREDE = 0.12     # m: centro do robo a menos disso de uma parede
+SAIDA_PAREDE = 0.18     # m: depois de destravar na parede, primeiro vai para um ponto a isso da parede
+GIRO_FUGA_OK = 25       # graus: se girou isso, deu certo (nao precisa de re)
+FRACAO_ANDAR = 0.85    # andando, nenhuma roda passa de 85% da forca maxima (mas nunca abaixo do minimo que anda)
 BORDA = 0.045           # no modo gol, para se o centro do robo chegar a isso da borda (m)
 
 
@@ -59,14 +87,19 @@ def limita(x, lo, hi):
     return max(lo, min(hi, x))
 
 
+MIRA_DESLOC = 0.0      # m: onde mirar dentro do gol, a partir do meio (- = canto de cima/esquerda, + = baixo/direita)
+
+
 def trave(lado, campo, linha=LINHA_GOL):
-    """Gol num lado da imagem: ((x, y) de um poste, do outro, ponto de mira alem da linha)."""
+    """Gol num lado da imagem: ((x, y) de um poste, do outro, ponto de mira alem da linha).
+    O ponto de mira fica no meio do gol, ou deslocado MIRA_DESLOC (escolha de onde fazer o gol)."""
     w, h = campo
+    d = limita(MIRA_DESLOC, -max(MEIA_TRAVE - 0.03, 0.0), max(MEIA_TRAVE - 0.03, 0.0))   # sempre entre as traves
     if lado in ("cima", "baixo"):
         y, mira = (linha, 0.0) if lado == "cima" else (h - linha, h)
-        return (w / 2 - MEIA_TRAVE, y), (w / 2 + MEIA_TRAVE, y), (w / 2, mira)
+        return (w / 2 - MEIA_TRAVE, y), (w / 2 + MEIA_TRAVE, y), (w / 2 + d, mira)
     x, mira = (linha, 0.0) if lado == "esquerda" else (w - linha, w)
-    return (x, h / 2 - MEIA_TRAVE), (x, h / 2 + MEIA_TRAVE), (mira, h / 2)
+    return (x, h / 2 - MEIA_TRAVE), (x, h / 2 + MEIA_TRAVE), (mira, h / 2 + d)
 
 
 def entrou(bola, lado, campo, folga=0.0, linha=LINHA_GOL):
@@ -117,7 +150,7 @@ def comando_direto(vl, vr):
 
 LIMITE_VIRA = 25        # graus: atras da bola, gira parado ate ficar assim de frente para o gol
 MEMORIA = "piloto_memoria.json"     # o que cada robo aprendeu, guardado entre corridas e entre dias
-APRENDIDO = ("testado", "p_giro", "p_frente", "sinal_giro", "sinal_frente", "inv_b", "taxa", "ganho_curva", "tempo_re")
+APRENDIDO = ("testado", "p_giro", "p_frente", "sinal_giro", "sinal_frente", "inv_b", "taxa", "ganho_curva", "tempo_re", "vel_tabela", "bal", "p_fino", "sinal_reta")
 
 
 class Piloto:
@@ -133,6 +166,10 @@ class Piloto:
     def zera_aprendizado(self):
         self.p_giro, self.p_frente = 400, 400
         self.sinal_giro = self.sinal_frente = 1     # descobertos no teste
+        # ANDANDO a diferenca entre as rodas vira o robo para o lado CONTRARIO do giro parado (medido na arena:
+        # roda esquerda mais forte andando -> angulo diminui). Aprendido sozinho em _confere_reta.
+        self.sinal_reta = -1
+        self.reta_voto = 0.0
         self.taxa = 700.0                           # graus por segundo de pulso de giro
         self.ajuste = 0.0                           # compensa uma roda mais fraca (PWM)
         self.inv_b = 1                              # -1 se um motor esta ligado ao contrario
@@ -140,6 +177,9 @@ class Piloto:
         self.tempo_re = 0.35                        # quanto de re para destravar (ajustado sozinho)
         self.taxa_lado = {1: self.taxa, -1: self.taxa}
         self.tempos = []                            # quanto tempo levou para chegar nas ultimas corridas
+        self.vel_tabela = {}                        # teste de velocidade: forca -> cm/s medidos andando reto
+        self.bal = 0.0                              # >0: roda ESQUERDA mais fraca (recebe mais forca)
+        self.p_fino = 0.0                           # forca do toque de giro fino (0 = 75% do p_giro)
 
     # MEMORIA ---------------------------------------------------------------
     def _arquivo(self):
@@ -161,6 +201,8 @@ class Piloto:
                 if k in dados:
                     setattr(self, k, dados[k])
             self.taxa_lado = {1: dados.get("taxa+", self.taxa), -1: dados.get("taxa-", self.taxa)}
+            self.sinal_reta = -1 if float(self.sinal_reta) < 0 else 1
+            self.bal = float(self.bal)
             self.tempos = dados.get("tempos", [])[-20:]
 
     def guarda(self):
@@ -210,6 +252,12 @@ class Piloto:
         self.colado = False
         self.gol_marcado, self.gols = False, 0
         self.re_ate, self.preso_ref, self.ultimo_cmd, self.presos = 0.0, (0j, agora, 0.0), (0, 0), 0
+        self.giro_fuga, self.toques_parado = None, 0
+        self.v_est, self.pos_ant, self.t_andar, self.andar_desde = 0.0, None, None, agora
+        if not hasattr(self, "f_ajuste"):
+            self.f_ajuste = self.p_frente + 40          # forca que da a velocidade pedida (ajustada sozinha)
+        self.f_ajuste = limita(self.f_ajuste, PISO_FORCA * self.p_frente, max(self.p_frente, self.vel))
+        self.via = None                                 # ponto de passagem para sair da parede
         self.ultima_re = -10.0
         self.virando_desde = 0.0
         self.fase, self.th_ant, self.w_est, self.u_giro = "alinhar", None, 0.0, 0.0
@@ -225,7 +273,15 @@ class Piloto:
         self.empurrando = False
         self.status = {"testar": "testando...", "ir": "indo até a bola...",
                        "empurrar": "indo empurrar a bola...", "gol": "indo fazer o gol...",
-                       "seguir": "atacando: atrás da bola e empurra para o gol (Esc sai)"}[modo]
+                       "seguir": "atacando: atrás da bola e empurra para o gol (Esc sai)",
+                       "velocidade": "teste de velocidade: andando reto..."}[modo]
+        if modo == "velocidade":
+            passo_f = 40
+            ini = int(round(PISO_FORCA * self.p_frente / 20) * 20)
+            forcas = list(range(ini, int(max(self.vel, self.p_frente + 3 * passo_f)) + 1, passo_f))
+            self.tv = {"forcas": forcas, "i": 0, "etapa": "pausa", "ate": agora + 0.5, "pts": [], "res": []}
+        elif getattr(self, "vel_tabela", None):
+            self.f_ajuste = self.forca_para(getattr(self, "v_alvo", V_ALVO))   # comeca ja perto da forca certa
         return True
 
     def para(self, motivo):
@@ -243,21 +299,31 @@ class Piloto:
                     import os
                     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "piloto_log.csv"), "w") as f:
                         f.write("t;x;y;ang;fase;w;vl;vr;taxa+;taxa-;sinal\n" + "\n".join(self.log) + f"\n# {motivo}\n")
+                    pasta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "resultados", "logs_piloto")
+                    os.makedirs(pasta, exist_ok=True)
+                    with open(os.path.join(pasta, time.strftime("piloto_%Y%m%d_%H%M%S.csv")), "w", encoding="utf-8") as f:
+                        f.write(f"# modo={self.modo}\n" + "\n".join(self.log) + f"\n# {motivo}\n")
                 except OSError:
                     pass
 
     def passo(self, agora, robo, bola):
+        vl, vr = self._passo(agora, robo, bola)
+        if vl * vr > 0 and self.bal:                # andando (frente ou re): compensa a roda mais fraca
+            vl, vr = vl * (1 + self.bal), vr * (1 - self.bal)
+        return int(vl), int(vr)
+
+    def _passo(self, agora, robo, bola):
         """robo: (x, y, angulo) ou None | bola: (x, y) ou None."""
         if not self.ativo:
             return 0, 0
-        if self.modo != "seguir" and agora - self.t0 > (60.0 if self.modo == "gol" else TEMPO_MAX):
+        if self.modo != "seguir" and agora - self.t0 > (60.0 if self.modo in ("gol", "velocidade") else TEMPO_MAX):
             self.para("parado: passou do tempo limite")
             return 0, 0
         if bola is not None:
             self.bola, self.visto_bola = bola, agora
         if robo is None:
             # sumiu (ex.: encostou de frente na borda e a camera nao ve a etiqueta): da re e procura de novo
-            if self.modo != "testar" and agora - self.visto_robo > 0.25:
+            if self.modo not in ("testar", "velocidade") and agora - self.visto_robo > 0.25:
                 if self.fuga_ate is not None and agora > self.fuga_ate + 0.5:
                     self.fuga_ate = None                    # a re anterior nao resolveu: tenta outra
                 if self.fuga_ate is None and self.fugas < FUGAS_MAX:
@@ -272,6 +338,7 @@ class Piloto:
                 self.para("parado: perdi o robô de vista")
             return 0, 0
         if self.fuga_ate is not None:                       # achou de novo depois da re
+            self._marca_saida(complex(robo[0], robo[1]), agora)
             self.fuga_ate, self.th_ant = None, None
         if agora - self.visto_robo < 0.1 and agora - getattr(self, "achado_desde", agora) > 1.5:
             self.fugas = 0                                  # visto ha um tempo: zera as tentativas
@@ -294,15 +361,150 @@ class Piloto:
 
         if self.modo == "testar":
             return self._testar(agora, robo)
-        if self.sinal_frente == -1:
-            # o "para frente" do motor leva o robo para o lado de tras da etiqueta: mira com a traseira
-            robo = (robo[0], robo[1], normaliza(robo[2] + math.pi))
+        # sinal_frente == -1: o "para frente" do motor leva o robo para tras da etiqueta. A forca ja sai com o
+        # sinal trocado (f * sinal_frente), entao o robo anda para o lado da etiqueta; o angulo fica o da etiqueta.
+        # (Antes o angulo tambem era virado 180 graus: as duas trocas juntas faziam o robo fugir da bola.)
+        if self.modo == "velocidade":
+            return self._teste_vel(agora, robo)
         if self.modo in ("ir", "seguir"):
             cmd = self._destrava(agora, robo)
             if cmd is not None:
                 return cmd
             return self._ir_continuo(agora, robo)
         return self._ir(agora, robo)
+
+    # TESTE DE VELOCIDADE ---------------------------------------------------
+    def forca_para(self, v):
+        """Forca que deu a velocidade v (m/s) no ultimo teste de velocidade (interpolando a tabela)."""
+        tab = sorted((float(k), c / 100) for k, c in self.vel_tabela.items() if c > 0)
+        if not tab:
+            return self.p_frente + 40
+        if v <= tab[0][1]:
+            return tab[0][0]
+        for (f0, v0), (f1, v1) in zip(tab, tab[1:]):
+            if v <= v1:
+                return f0 + (f1 - f0) * (v - v0) / max(v1 - v0, 1e-6)
+        return tab[-1][0]
+
+    def _livre(self, x, y, th):
+        """Distancia (m) do centro do robo ate a parede, andando na direcao th."""
+        w, h = self.campo
+        c, s = math.cos(th), math.sin(th)
+        d = []
+        if c > 1e-3: d.append((w - x) / c)
+        if c < -1e-3: d.append(-x / c)
+        if s > 1e-3: d.append((h - y) / s)
+        if s < -1e-3: d.append(-y / s)
+        return min(d) if d else 9.0
+
+    def _teste_vel(self, agora, robo):
+        """Anda RETO por TV_TEMPO s com cada forca (segurando o rumo pela camera), mede a velocidade
+        real e volta de re para o mesmo lugar. Guarda a tabela forca -> cm/s."""
+        x, y, th = robo
+        tv = self.tv
+        if tv["etapa"] == "giro":
+            if agora < tv["ate"]:
+                return tv["cmd"]
+            tv.update(etapa="pausa", ate=agora + 0.4)
+            return 0, 0
+        if tv["etapa"] == "pausa":
+            if agora < tv["ate"]:
+                return 0, 0
+            if tv["i"] >= len(tv["forcas"]):
+                return self._fim_teste_vel()
+            if self._livre(x, y, th) < TV_LIVRE and tv.get("giros", 0) < 12:
+                # sem espaco na frente: vira (parado) para o centro do campo antes de andar
+                w, h = self.campo
+                erro = math.degrees(normaliza(math.atan2(h / 2 - y, w / 2 - x) - th))
+                lado = 1 if erro > 0 else -1
+                dur = limita(0.7 * abs(erro) / self.taxa_lado[lado], TOQUE_MIN, TOQUE_MAX)
+                p = lado * self.p_giro * self.sinal_giro
+                tv.update(etapa="giro", ate=agora + dur, cmd=(int(p), int(-p * self.inv_b)),
+                          giros=tv.get("giros", 0) + 1)
+                self.status = f"teste de velocidade: virando para o meio do campo (falta {erro:.0f}°)"
+                return tv["cmd"]
+            if self._livre(x, y, th) < TV_LIVRE:
+                if tv["res"]:
+                    return self._fim_teste_vel()
+                self.para(f"teste de velocidade: preciso de {TV_LIVRE * 100:.0f} cm livres na frente do robô "
+                          f"(agora tem {self._livre(x, y, th) * 100:.0f} cm). Vire ele para o meio do campo.")
+                return 0, 0
+            tv.update(etapa="frente", t0=agora, ate=agora + TV_TEMPO, pose0=(x, y, th), pts=[], integ=0.0,
+                      t_ant=agora, corr=[])
+        f = tv["forcas"][min(tv["i"], len(tv["forcas"]) - 1)]
+        th0 = tv["pose0"][2]
+        sentido = 1 if tv["etapa"] == "frente" else -1
+        if tv["etapa"] in ("frente", "volta"):
+            tv["pts"].append((agora, x, y, th))
+            fim = agora > tv["ate"]
+            if tv["etapa"] == "frente" and self._livre(x, y, th) < 0.09:
+                fim = True                                  # chegando na parede: para antes
+            if tv["etapa"] == "volta":
+                d = (x - tv["pose0"][0]) * math.cos(th0) + (y - tv["pose0"][1]) * math.sin(th0)
+                fim = fim or d < 0.01                         # voltou para o ponto de partida
+            if not fim:
+                erro = math.degrees(normaliza(th0 - th))      # segura o rumo: anda reto
+                dt = min(agora - tv.get("t_ant", agora), 0.1)
+                tv["t_ant"] = agora
+                tv["integ"] = limita(tv.get("integ", 0.0) + erro * dt, -400 / TV_RUMO_I, 400 / TV_RUMO_I)
+                t = limita(TV_RUMO * erro + TV_RUMO_I * tv["integ"], -0.6 * f, 0.6 * f) * self.sinal_giro * self.sinal_reta
+                if sentido > 0 and agora - tv["t0"] > TV_EMBALO:
+                    tv.setdefault("corr", []).append(t / f)       # quanto precisou corrigir = roda fraca
+                p = sentido * f * self.sinal_frente
+                self.status = (f"teste de velocidade: força {f} {'para frente' if sentido > 0 else 'voltando de ré'} "
+                               f"({tv['i'] + 1}/{len(tv['forcas'])})")
+                self.log.append(f"{agora:.3f};{x:.3f};{y:.3f};{math.degrees(th):.1f};vel_{tv['etapa']};0;"
+                                f"{int(p + t)};{int(p - t)};0;0;{self.sinal_giro}")
+                return int(p + t), int((p - t) * self.inv_b)
+            if tv["etapa"] == "frente":
+                tv["res"].append(self._mede_trecho(f, tv["t0"], tv["pose0"], tv["pts"]))
+                if tv.get("corr"):
+                    tv.setdefault("bal_med", []).append(sum(tv["corr"]) / len(tv["corr"]))
+                tv.update(etapa="espera_volta", ate=agora + 0.5)
+            else:
+                tv["i"] += 1
+                tv.update(etapa="pausa", ate=agora + 0.5)
+            return 0, 0
+        if tv["etapa"] == "espera_volta" and agora >= tv["ate"]:
+            tv.update(etapa="volta", ate=agora + TV_TEMPO + 0.5, pts=[], integ=0.0, t_ant=agora)
+        return 0, 0
+
+    def _mede_trecho(self, f, t0, pose0, pts):
+        x0, y0, th0 = pose0
+        c, s = math.cos(th0), math.sin(th0)
+        firme = [p for p in pts if p[0] - t0 >= TV_EMBALO] or pts[-2:]
+        a, b = firme[0], firme[-1]
+        proj = lambda p: (p[1] - x0) * c + (p[2] - y0) * s
+        lat = lambda p: -(p[1] - x0) * s + (p[2] - y0) * c
+        v = (proj(b) - proj(a)) / max(b[0] - a[0], 1e-3)
+        u = pts[-1]
+        return {"forca": f, "cm_s": round(v * 100, 1), "andou_cm": round(proj(u) * 100, 1),
+                "desvio_cm": round(lat(u) * 100, 1), "virou_graus": round(math.degrees(normaliza(u[3] - th0)), 1)}
+
+    def _fim_teste_vel(self):
+        res = self.tv["res"]
+        andou = any(abs(r["andou_cm"]) > 5 for r in res)
+        if andou:                                   # robo parado (sem bateria/desligado): nao aprende nada
+            self.vel_tabela = {str(r["forca"]): r["cm_s"] for r in res}
+        meds = self.tv.get("bal_med", []) if andou else []
+        if meds:                                    # o que a correcao precisou fazer vira o balanco fixo
+            self.bal = round(limita(self.bal + 1.0 * sorted(meds)[len(meds) // 2], -0.4, 0.4), 3)
+        try:
+            import os, csv
+            pasta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "resultados")
+            os.makedirs(pasta, exist_ok=True)
+            with open(os.path.join(pasta, "teste_velocidade.csv"), "w", newline="", encoding="utf-8") as arq:
+                w = csv.DictWriter(arq, fieldnames=list(res[0].keys()), delimiter=";")
+                w.writeheader()
+                w.writerows(res)
+        except (OSError, IndexError):
+            pass
+        self.guarda()
+        txt = ", ".join(f"força {r['forca']} = {r['cm_s']:.0f} cm/s" for r in res)
+        pior = max(res, key=lambda r: abs(r["desvio_cm"]))
+        self.para(f"teste de velocidade OK: {txt} | maior desvio lateral {pior['desvio_cm']:+.1f} cm "
+                  f"(virou {pior['virou_graus']:+.0f}°) | balanço das rodas {self.bal:+.2f}")
+        return 0, 0
 
     def _pulsa(self, agora, tipo, vl, vr, dur, robo):
         vr *= self.inv_b
@@ -312,7 +514,7 @@ class Piloto:
 
     def _equilibra(self, virou):
         """Um pulso para frente que girou indica uma roda mais fraca que a outra."""
-        self.ajuste = limita(self.ajuste - self.sinal_giro * 1.5 * limita(virou, -40, 40), -150, 150)
+        self.ajuste = limita(self.ajuste - self.sinal_giro * self.sinal_reta * 1.5 * limita(virou, -40, 40), -150, 150)
 
     def _frente(self, agora, dur, robo, sentido=1):
         p = self.p_frente * self.sinal_frente * sentido
@@ -456,26 +658,37 @@ class Piloto:
         if self.th_ant is not None:
             self.giro_acum += math.degrees(normaliza(th - self.th_ant[0]))
         self.th_ant = (th, agora)
+        # VELOCIDADE REAL (camera): quanto ele anda por segundo na direcao em que esta apontado
+        if self.pos_ant is not None and agora - self.pos_ant[2] > 0.005:
+            v = ((x - self.pos_ant[0]) * math.cos(th) + (y - self.pos_ant[1]) * math.sin(th)) / (agora - self.pos_ant[2])
+            self.v_est = 0.75 * self.v_est + 0.25 * limita(v, -1.5, 1.5)
+        self.pos_ant = (x, y, agora)
         alvo = self.bola
         if self.modo == "seguir":
             alvo = self._alvo_ataque(agora, x, y, th)
+        usando_via = False
+        if self.via is not None:
+            if agora > self.via[2] or math.hypot(self.via[0] - x, self.via[1] - y) < 0.04:
+                self.via = None                             # chegou no ponto (ou demorou): volta para a bola
+            else:
+                alvo, usando_via = (self.via[0], self.via[1]), True
         dx, dy = alvo[0] - x, alvo[1] - y
         dist = math.hypot(dx, dy)
         erro = math.degrees(normaliza(math.atan2(dy, dx) - th))
         previsto = erro - self.w_est * ATRASO_GIRO       # onde o erro vai estar quando o robo parar
         if self.modo == "seguir":
             pass                                        # nunca para: atrás da bola -> empurra -> de novo
-        elif dist <= CHEGOU:
+        elif not usando_via and dist <= CHEGOU:
             self.para("CHEGOU na bola!")
             return 0, 0
 
-        if self.fase == "andar" and abs(erro) > GIRO_PARADO:
-            self.fase = "alinhar"
+        if self.fase == "andar" and abs(erro) > (REALINHA if dist > 0.15 else 45):
+            self.fase = "alinhar"                       # saiu da reta: para e mira de novo (sem fazer curva)
         if self.fase == "alinhar":
             # GIRO CALCULADO: mede o erro com o robo parado, gira um toque com duracao = erro / velocidade
             # de giro aprendida, espera parar e confere. Cada toque ensina a velocidade real de giro.
             if self.toque_fim:
-                fim_toque, cmd, acum0, dur, lado = self.toque_fim
+                fim_toque, cmd, acum0, dur, lado, fino, pedido = self.toque_fim
                 if agora < fim_toque:
                     return cmd
                 if abs(self.w_est) > 45 or agora - fim_toque < 0.07:      # espera o embalo acabar
@@ -485,34 +698,65 @@ class Piloto:
                 if self.ao_contrario >= 2:
                     self.sinal_giro *= -1                                  # girou 2x ao contrario: inverte
                     self.ao_contrario = 0
+                elif fino:                                                 # toque fino: aprende a forca fina
+                    if girou < 2:
+                        self.p_fino = min(self.p_giro, self.p_fino + 20)       # nem mexeu: um pouco mais
+                        self.toques_parado += 1
+                    else:
+                        self.toques_parado = 0
+                        if girou > 1.5 * pedido + 4:
+                            self.p_fino = max(0.5 * self.p_giro, self.p_fino - 15)   # passou do ponto: mais fraco
                 elif girou < 3:
                     self.p_giro = min(self.vel, self.p_giro + 30)          # nao saiu do lugar: mais forca
+                    self.toques_parado += 1                                # 3 seguidos: _destrava tenta o giro forte
                 else:                                                      # cada lado tem sua velocidade
+                    self.toques_parado = 0
                     self.taxa_lado[lado] = limita(0.4 * self.taxa_lado[lado] + 0.6 * girou / dur, 100, 1500)
                 self.toque_fim = None
-            perto = dist <= 0.15 and self.modo != "seguir"     # atacando: a curva termina de alinhar
-            limite = ALINHADO if perto else SAI_GIRO
+            limite = ALINHA_RETA                                # mira bem PARADO; depois e so linha reta
             if self.modo == "seguir" and self.status.startswith("atrás da bola, virando"):
                 limite = LIMITE_VIRA                            # vai empurrar: precisa estar de frente
-            if abs(erro) < limite:   # o resto do giro e feito em curva
-                self.fase = "andar"
+            if abs(erro) < limite:
+                self.fase, self.i_rumo = "andar", 0.0
                 return 0, 0
             lado = 1 if erro > 0 else -1
-            dur = limita(0.9 * abs(erro) / self.taxa_lado[lado], TOQUE_MIN, 0.30)
-            p = lado * self.p_giro * self.sinal_giro
+            fino = abs(erro) < GIRO_FINO
+            if fino:                                            # perto de mirar: toque curto e fraco
+                if not self.p_fino:
+                    self.p_fino = 0.75 * self.p_giro
+                dur, forca = TOQUE_MIN, self.p_fino
+            else:
+                dur = limita(FRACAO_TOQUE * abs(erro) / self.taxa_lado[lado], TOQUE_MIN, TOQUE_MAX)
+                forca = self.p_giro
+            p = lado * forca * self.sinal_giro
             cmd = (int(p), int(-p * self.inv_b))
-            self.toque_fim = (agora + dur, cmd, self.giro_acum, dur, lado)
+            self.toque_fim = (agora + dur, cmd, self.giro_acum, dur, lado, fino, abs(erro))
             self.status = f"alinhando com a bola (falta {erro:.0f}°)"
             return cmd
 
         if self.modo == "seguir" and self.empurrando:
             f = self.vel * self.sinal_frente            # empurrando: forca toda
         else:
-            f = limita(self.p_frente + 1500 * (dist - CHEGOU), self.p_frente, self.vel) * self.sinal_frente
-        # curva: quanto maior o erro, mais uma roda freia (com 60 graus a roda de dentro quase para)
-        frac = limita(abs(previsto) / CURVA_TOTAL, 0, 1)
-        t = (1 if previsto > 0 else -1) * frac * self.ganho_curva * abs(f) * self.sinal_giro
-        t = limita(t, -1.6 * abs(f), 1.6 * abs(f))
+            # controle da velocidade REAL: mede pela camera e sobe/desce a forca ate dar a velocidade pedida
+            if self.t_andar is None or agora - self.t_andar > 0.2:
+                self.andar_desde = agora                     # acabou de comecar a andar (estava girando)
+            dt = 0 if self.t_andar is None else min(agora - self.t_andar, 0.1)
+            self.t_andar = agora
+            v_alvo = min(getattr(self, "v_alvo", V_ALVO), V_PERTO + RAMPA_V * max(0.0, dist - CHEGOU))
+            if agora - self.andar_desde > 0.3:              # da tempo de embalar antes de corrigir
+                self.f_ajuste += GANHO_V * (v_alvo - self.v_est) * dt
+            self.f_ajuste = limita(self.f_ajuste, PISO_FORCA * self.p_frente, max(self.p_frente, self.vel))
+            f = self.f_ajuste * self.sinal_frente
+        # LINHA RETA: so uma correcao fina de rumo (no maximo 30% da forca), igual ao teste de velocidade
+        dt_r = min(agora - getattr(self, "t_rumo", agora), 0.1)
+        self.t_rumo = agora
+        self.i_rumo = limita(getattr(self, "i_rumo", 0.0) + erro * dt_r, -10, 10)
+        t = (RETA_KP * previsto + RETA_KI * self.i_rumo) * self.sinal_giro * self.sinal_reta
+        # BALANCO DAS RODAS aprendido andando: se precisa corrigir sempre para o mesmo lado, uma roda e mais fraca.
+        # O balanco vai para o lado da correcao ate a correcao media sumir (fica guardado na memoria).
+        if agora - getattr(self, 'andar_desde', agora) > 0.4 and dist > 0.10:
+            self.bal = limita(self.bal + BAL_APRENDE * self.i_rumo * dt_r * self.sinal_giro * self.sinal_reta * self.sinal_frente, -BAL_MAX, BAL_MAX)
+        t = limita(t, -RETA_MAX * abs(f), RETA_MAX * abs(f))
         # aprendizado: conta o ziguezague (erro trocando de lado) e o tempo com erro grande sem corrigir
         if abs(erro) > 15:
             lado_agora = 1 if erro > 0 else -1
@@ -522,8 +766,31 @@ class Piloto:
             if abs(erro) > 25:
                 self.erro_teimoso += 1 / 30
         if self.modo != "seguir":
-            self.status = f"indo até a bola ({dist * 100:.0f} cm, erro {erro:.0f}°)"
-        return int(f + t), int((f - t) * self.inv_b)
+            self.status = (f"indo até a bola ({dist * 100:.0f} cm, erro {erro:.0f}°) | "
+                           f"velocidade {self.v_est * 100:.0f} cm/s, força {self.f_ajuste:.0f}, balanço {self.bal:+.2f}")
+        self._confere_reta(agora)
+        esq, dir_ = f + t, f - t
+        self.dif_ant = (agora, (esq - dir_) * self.sinal_frente)
+        teto = max(self.p_frente + 40, self.vel)          # a velocidade ja e controlada; aqui so o limite absoluto
+        maior = max(abs(esq), abs(dir_))
+        if maior > teto:                        # nenhuma roda passa do teto (antes chegava a ~860)
+            esq, dir_ = esq * teto / maior, dir_ * teto / maior
+        return int(esq), int(dir_ * self.inv_b)
+
+    def _confere_reta(self, agora):
+        """Andando: a roda esquerda mais forte deveria virar o robo para o lado sinal_giro*sinal_reta.
+        Se a camera mostra o contrario varias vezes, inverte sinal_reta (e o balanco junto)."""
+        ant = getattr(self, 'dif_ant', None)
+        if not ant or agora - ant[0] > 0.15 or abs(ant[1]) < 120 or abs(self.w_est) < 50:
+            return
+        esperado = self.sinal_giro * self.sinal_reta * (1 if ant[1] > 0 else -1)
+        self.reta_voto += 1 if self.w_est * esperado > 0 else -1
+        self.reta_voto = limita(self.reta_voto, -12, 12)
+        if self.reta_voto <= -10:                      # virou ao contrario do esperado muitas vezes
+            self.sinal_reta *= -1
+            self.bal = -self.bal
+            self.reta_voto = 0.0
+            self.i_rumo = 0.0
 
     def _destrava(self, agora, robo):
         """Robo travado ou com a frente na parede: da re (e aprende quanto de re precisa).
@@ -536,30 +803,98 @@ class Piloto:
         if agora < self.re_ate:
             return self._re()
         pos = complex(x, y)
+        if self.giro_fuga:                                  # 1a tentativa: girar no proprio eixo
+            fim, th0, lado = self.giro_fuga
+            girou = abs(math.degrees(normaliza(th - th0)))
+            if girou > GIRO_FUGA_OK:                        # conseguiu girar: volta a mirar normalmente
+                self.giro_fuga, self.toques_parado = None, 0
+                self.preso_ref = (pos, agora, th)
+                self.fase, self.toque_fim, self.th_ant = "alinhar", None, None
+                return 0, 0
+            if agora < fim:
+                p = lado * self.p_giro * self.sinal_giro
+                self.ultimo_cmd = (0, 0)
+                return int(p), int(-p * self.inv_b)
+            self.giro_fuga = None                           # nao girou: agora sim da re
+            return self._comeca_re(agora, pos, th, "não consegui girar: dando ré")
+        if self.toques_parado >= 3:
+            return self._comeca_giro(agora, pos, th, "não estava girando: girando mais forte", conta=False)
         vl, vr = self.ultimo_cmd
         mandou = max(abs(vl), abs(vr)) > 300
         girou = abs(math.degrees(normaliza(th - self.preso_ref[2])))
         if not mandou or abs(pos - self.preso_ref[0]) > 0.02 or girou > 12:
             self.preso_ref = (pos, agora, th)
         elif agora - self.preso_ref[1] > 0.7:
-            return self._comeca_re(agora, pos, th, "travado: dando ré")
+            return self._comeca_giro(agora, pos, th, "travado: girando no próprio eixo")
         # frente na parede?
         w, h = self.campo
         frente = pos + complex(math.cos(th), math.sin(th)) * 0.075     # ~ bico do robo
         na_parede = not (0.035 < frente.real < w - 0.035 and 0.035 < frente.imag < h - 0.035)
-        if na_parede and self.bola is not None and agora - self.ultima_re > 1.5:
+        if na_parede and self.bola is not None and agora - max(self.ultima_re, getattr(self, "ultimo_giro", -10.0)) > 1.5:
             alvo = complex(*self.bola)
             erro = abs(math.degrees(normaliza(math.atan2(alvo.imag - y, alvo.real - x) - th)))
-            if erro > 90:                                   # precisa virar: sai da parede antes
-                return self._comeca_re(agora, pos, th, "de frente para a parede: dando ré")
+            if erro > 90:                                   # precisa virar: tenta girar ali mesmo
+                return self._comeca_giro(agora, pos, th, "de frente para a parede: girando no próprio eixo")
         return None
 
-    def _comeca_re(self, agora, pos, th, motivo):
+    def _perto_parede(self, p, d=PERTO_PAREDE):
+        w, h = self.campo
+        return p.real < d or p.real > w - d or p.imag < d or p.imag > h - d
+
+    def _marca_saida(self, pos, agora):
+        """Encostado na parede: antes de voltar para a bola, vai para um ponto afastado dela
+        (assim chega na bola de dentro do campo, e nao raspando a parede de novo)."""
+        if self._perto_parede(pos):
+            alvo = self._dentro(pos, SAIDA_PAREDE)
+            self.via = (alvo.real, alvo.imag, agora + 2.5)
+
+    def _bola_na_parede_chegou(self, pos):
+        """IR: bola encostada na parede e o robo ja colado nela = chegou (nao da para chegar mais perto)."""
+        if self.modo != "ir" or self.bola is None:
+            return False
+        b = complex(*self.bola)
+        return self._perto_parede(b, 0.06) and abs(b - pos) < CHEGOU + 0.05
+
+    def _comeca_giro(self, agora, pos, th, motivo, conta=True):
+        """Antes da re: gira no proprio eixo para o lado da bola. Se nao girar em GIRO_FUGA s, da re.
+        Se girou mas travou de novo logo em seguida 2 vezes (ex.: empurrando a parede), da re.
+        Na QUINA nao da para girar (bate nas duas paredes): primeiro sai andando para o centro."""
+        if self._bola_na_parede_chegou(pos):
+            self.para("CHEGOU na bola (ela está encostada na parede)")
+            return 0, 0
+        if self._na_quina(pos) and agora - getattr(self, "ultima_quina", -10.0) > 1.0:
+            self.ultima_quina = agora
+            centro = complex(self.campo[0] / 2, self.campo[1] / 2) - pos
+            olhando_centro = math.cos(math.atan2(centro.imag, centro.real) - th) > 0
+            self.giro_fuga, self.toques_parado = None, 0
+            return self._comeca_re(agora, pos, th, "na quina: saindo para o centro " +
+                                   ("de frente" if olhando_centro else "de ré"), sentido=1 if olhando_centro else -1)
+        self.giros_seguidos = getattr(self, "giros_seguidos", 0) + (1 if conta else 0) \
+            if agora - getattr(self, "ultimo_giro", -10.0) < 2.5 else 0
+        if conta and self.giros_seguidos >= 2:
+            self.giros_seguidos, self.giro_fuga, self.toques_parado = 0, None, 0
+            return self._comeca_re(agora, pos, th, "girar não resolveu: dando ré")
+        lado = 1
+        if self.bola is not None:
+            erro = normaliza(math.atan2(self.bola[1] - pos.imag, self.bola[0] - pos.real) - th)
+            lado = 1 if erro > 0 else -1
+        self.giro_fuga = (agora + GIRO_FUGA, th, lado)
+        self.toques_parado = 0
+        self.ultimo_giro = agora                            # nao repete a checagem da parede logo em seguida
+        self.fase, self.toque_fim, self.empurrando, self.th_ant = "alinhar", None, False, None
+        self.status = motivo
+        p = lado * self.p_giro * self.sinal_giro
+        self.ultimo_cmd = (0, 0)
+        return int(p), int(-p * self.inv_b)
+
+    def _comeca_re(self, agora, pos, th, motivo, sentido=-1):
         if agora - self.ultima_re < 2.0:                    # travou de novo logo depois: re mais longa
             self.tempo_re = limita(self.tempo_re + 0.1, 0.25, 0.8)
         elif agora - self.ultima_re > 6.0:
             self.tempo_re = limita(self.tempo_re - 0.02, 0.25, 0.8)
         self.re_ate = agora + self.tempo_re
+        self._marca_saida(pos, agora + self.tempo_re)        # depois da re: afasta da parede antes da bola
+        self.re_sentido = sentido                           # -1 = re, +1 = frente (saindo da quina)
         self.ultima_re = agora
         self.preso_ref = (pos, self.re_ate, th)
         self.fase, self.toque_fim, self.empurrando, self.th_ant = "alinhar", None, False, None
@@ -567,8 +902,14 @@ class Piloto:
         self.status = f"{motivo} ({self.tempo_re:.2f} s)"
         return self._re()
 
+    def _na_quina(self, pos):
+        w, h = self.campo
+        perto_x = pos.real < QUINA or pos.real > w - QUINA
+        perto_y = pos.imag < QUINA or pos.imag > h - QUINA
+        return perto_x and perto_y
+
     def _re(self):
-        re = -self.p_frente * self.sinal_frente
+        re = getattr(self, "re_sentido", -1) * self.p_frente * self.sinal_frente
         self.ultimo_cmd = (0, 0)
         return int(re), int(re * self.inv_b)
 
@@ -682,6 +1023,7 @@ class PilotoRadio:
     """Piloto + envio pelo transmissor. enviar(texto) -> False se nao conseguiu enviar."""
 
     REPETE = 0.1                    # s: reenvia o toque enquanto ele dura (o robo para sozinho em 0,3-0,5 s)
+    radio = {"ultimo": 0.0}         # o transmissor e um so: dois pilotos respeitam o mesmo intervalo
 
     def __init__(self, enviar):
         self.piloto = Piloto()
@@ -705,7 +1047,7 @@ class PilotoRadio:
             p.carrega(robo_id)                  # cada robo tem o seu aprendizado
         if robo is None:
             p.status = "marque o robô e a frente dele (aba Visão)"
-        elif modo != "testar" and bola is None:
+        elif modo not in ("testar", "velocidade") and bola is None:
             p.status = "não estou vendo a bola"
         else:
             p.vel, p.gol, p.campo, p.linha = int(vel), gol, campo, linha
@@ -743,6 +1085,9 @@ class PilotoRadio:
             return
         if agora - self.ultimo < INTERVALO_RADIO:          # o radio perde comandos muito seguidos
             return
+        if time.perf_counter() - PilotoRadio.radio["ultimo"] < INTERVALO_RADIO / 2:
+            return                                          # o outro robo acabou de usar o radio
+        PilotoRadio.radio["ultimo"] = time.perf_counter()
         if self.enviar(comando_direto(vl, vr)) is False:
             self.piloto.para("parado: sem conexão com o transmissor")
             return

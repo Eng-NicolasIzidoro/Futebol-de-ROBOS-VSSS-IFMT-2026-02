@@ -28,8 +28,8 @@ FAIXAS = {
     "laranja":   [((2, 150, 90), (16, 255, 255))],
     "verde":     [((60, 100, 50), (83, 255, 255))],
 }
-AREA_MIN_TIME = 600      # px da metade colorida (no campo atual ela tem ~3000 px)
-AREA_MIN_ID = 60         # px minimos de uma cor de identificacao dentro do quadrado
+AREA_MIN_TIME = 200      # px da metade colorida (camera alta, 640x480: ~440 px; camera baixa: ~3000 px)
+AREA_MIN_ID = 25         # px minimos de uma cor de identificacao dentro do quadrado
 
 
 def define_faixa(nome, hmin, hmax, smin, vmin):
